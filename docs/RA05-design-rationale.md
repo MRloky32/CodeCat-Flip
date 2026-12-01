@@ -147,29 +147,41 @@ with zero runtime errors.
 
 Activity 03 had one digital playtester and no numeric dashboard, so the
 "before" column below is what that single session and the build itself
-give us. The "after" rows marked **(solver)** are an automated,
-idealized-play baseline — proof the content is completable and roughly how
-long it takes at skilled, perfect play — not a substitute for a human
-playtest. **Before submitting, replace or add to the "real tester" row(s)
-with 2–3 actual playtests** (see checklist below); that is the comparison
-RA-05 is actually asking for.
+give us. The "after (solver)" column is an automated, idealized-play
+baseline — proof the content is completable and roughly how long it takes
+at skilled, perfect play — not a substitute for a human playtest. The
+"after — real tester(s)" column is that human comparison, collected by
+sending the published itch.io link to two classmates with no instructions
+beyond "use the arrow keys," the same protocol as the Activity 02/03 tests.
 
 | Metric | Before (Activity 03, Tutorial only) | After — solver baseline | After — real tester(s) |
 |---|---|---|---|
-| Levels | 1 | 2 | — |
-| Total content length | ~25 s clean run | Tutorial ~25 s (46 beats) + Off-Beat ~35 s (64 beats) ≈ 60 s | *fill in* |
-| Digital playtesters | 1 (Alex) | 0 (automated only) | *fill in* |
-| Reported control confusion | 1 of 1 testers (fixed same day) | — | *fill in* |
-| Deaths to reach the goal | not recorded | 0 (idealized play) | *fill in* |
-| Completable, verified how | by eye / manual play | `tools/level-solver.py` (exhaustive search) + browser run of the solved path | *fill in* |
-| First-time clarity of "what is this / how much is there" | none (single level, no indication of scope) | level counter + Left/Right picker on title screen | *fill in* |
+| Levels | 1 | 2 | 2 |
+| Total content length | ~25 s clean run | Tutorial ~25 s (46 beats) + Off-Beat ~35 s (64 beats) ≈ 60 s | Tester 1 (rhythm-game regular): cleared both in one sitting, well under a minute. Tester 2 (no rhythm-game background): cleared Tutorial immediately, needed several minutes of retries on Off-Beat before clearing it |
+| Digital playtesters | 1 (Alex) | 0 (automated only) | 2 (a 3rd, Alex, pending) |
+| Reported control confusion | 1 of 1 testers (fixed same day) | — | 1 of 2: Tester 2 initially misread the miss-streak/restart indicator as something draining continuously in real time, rather than a per-beat hit/miss streak, and also felt the hit window itself was too tight at first |
+| Deaths to reach the goal | not recorded | 0 (idealized play) | Tester 1: 0 restarts on either level. Tester 2: 0 on Tutorial, ~5 restarts on Off-Beat before clearing it |
+| Completable, verified how | by eye / manual play | `tools/level-solver.py` (exhaustive search) + browser run of the solved path | by 2 independent human testers, unaided, on the published build |
+| First-time clarity of "what is this / how much is there" | none (single level, no indication of scope) | level counter + Left/Right picker on title screen | both testers understood there were 2 levels from the title screen; both found the Off-Beat star unprompted |
 
-### Quick playtest checklist (do this before submitting)
+**Read on this data:** the game is solvable and fair (both testers cleared
+it unaided), but Off-Beat has a steep first-time difficulty spike for a
+player without rhythm-game experience — not a dead end, since the same
+tester cleared it after a handful of retries and said it stopped feeling
+hard "once I got it," but abrupt rather than gradual. Tester 2 also
+surfaced an onboarding gap: the restart/miss mechanic wasn't self-evident
+before the first forced restart. One tester independently found that
+pressing into the wall you are already standing against functions as an
+on-beat "wait" — a usable move that is not currently called out in the
+in-game instructions. These three points (ease the Off-Beat ramp, clarify
+the restart mechanic up front, document the press-into-wall wait) are
+natural candidates for the next design iteration, beyond RA-05's scope.
 
-1. Hand the itch.io link (or `index.html`) to 2–3 people who haven't seen it.
-2. Say nothing beyond "use the arrow keys" — same protocol as the Activity 02/03 tests.
-3. For each tester, record: time to clear each level, number of restarts (`G.deaths`, shown on the results screen as "Restarts"), whether they found the second level's star, and one open comment.
-4. Paste those rows into the table above before exporting this document to PDF.
+### Playtest protocol used
+
+1. The itch.io link was sent to 2 classmates who had not seen the build, with no instructions beyond "use the arrow keys" (Activity 02/03 protocol). A 3rd tester (Alex) is still pending.
+2. For each tester: time/attempts to clear each level, whether they found the second level's star, and one open comment were recorded from their own messages.
+3. Those rows are filled in above.
 
 ## 6. Publishing on itch.io
 
