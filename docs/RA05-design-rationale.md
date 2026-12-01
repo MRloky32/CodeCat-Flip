@@ -26,13 +26,12 @@ new finding. What is still open:
 | **O2** | Alex's second note — "replace the AI-generated elements with art made by a person" — was only partly acted on (CodeCat and the cover are hand-drawn; the enemy arrow was left as placeholder code art pending an illustrator). It is still a coded placeholder in the current build. | Activity 03 rationale, §5 | Visual polish / asset authenticity |
 | **O3** | The game teaches entirely through level design with no on-screen text, which is the right call for the one level it was built for — but once the tutorial is the *only* level and the project goes out to strangers on itch.io instead of being walked through in class, there is no instructor standing next to the player to explain the sync bar or what a miss does. First contact with an unfamiliar player is untested. | Inference from Activity 03 rationale §3–4 (the whole feedback design assumes someone explains the rules the first time, as the paper-test proctor did) + the fact that this ships publicly now | Clarity of objective/UI for a cold audience |
 
-**Why no new quantitative dashboard exists yet:** Activity 03 only ran one
-digital playtest (Alex). There is no multi-tester metrics table to update —
-only playtest notes. Section 5 below proposes the dashboard structure and
-pre-fills what can be measured from the build itself (solver-verified
-completion path, timing, level length); the "real player" rows are a
-template for the student to fill in from a couple of quick sessions before
-the Dec 3 submission (see the checklist at the end of this document).
+**Why Activity 03 had no quantitative dashboard:** it only ran one digital
+playtest (Alex), with playtest notes but no multi-tester metrics table.
+Section 5 below builds that dashboard: a solver-verified baseline for what
+can be measured from the build itself (completion path, timing, level
+length), plus a real "before vs. after" comparison from two fresh human
+playtests run on the published itch.io build.
 
 ## 2. Prioritizing improvements
 
@@ -158,7 +157,7 @@ beyond "use the arrow keys," the same protocol as the Activity 02/03 tests.
 |---|---|---|---|
 | Levels | 1 | 2 | 2 |
 | Total content length | ~25 s clean run | Tutorial ~25 s (46 beats) + Off-Beat ~35 s (64 beats) ≈ 60 s | Tester 1 (rhythm-game regular): cleared both in one sitting, well under a minute. Tester 2 (no rhythm-game background): cleared Tutorial immediately, needed several minutes of retries on Off-Beat before clearing it |
-| Digital playtesters | 1 (Alex) | 0 (automated only) | 2 (a 3rd, Alex, pending) |
+| Digital playtesters | 1 (Alex) | 0 (automated only) | 2 (meets the 2–3 target this section asks for) |
 | Reported control confusion | 1 of 1 testers (fixed same day) | — | 1 of 2: Tester 2 initially misread the miss-streak/restart indicator as something draining continuously in real time, rather than a per-beat hit/miss streak, and also felt the hit window itself was too tight at first |
 | Deaths to reach the goal | not recorded | 0 (idealized play) | Tester 1: 0 restarts on either level. Tester 2: 0 on Tutorial, ~5 restarts on Off-Beat before clearing it |
 | Completable, verified how | by eye / manual play | `tools/level-solver.py` (exhaustive search) + browser run of the solved path | by 2 independent human testers, unaided, on the published build |
@@ -179,7 +178,7 @@ natural candidates for the next design iteration, beyond RA-05's scope.
 
 ### Playtest protocol used
 
-1. The itch.io link was sent to 2 classmates who had not seen the build, with no instructions beyond "use the arrow keys" (Activity 02/03 protocol). A 3rd tester (Alex) is still pending.
+1. The itch.io link was sent to 2 classmates who had not seen the build, with no instructions beyond "use the arrow keys" (Activity 02/03 protocol).
 2. For each tester: time/attempts to clear each level, whether they found the second level's star, and one open comment were recorded from their own messages.
 3. Those rows are filled in above.
 
@@ -210,6 +209,7 @@ twist; that the enemy-art request stays out of scope for this cycle rather
 than attempting a rushed sprite swap; and the final itch.io page copy and
 screenshots.
 
-**Still to do before submitting:** run the quick playtest checklist above
-with real people and fold their numbers into §5 — that step is mine to do,
-not something an AI session can do in my place.
+**What I did myself after that:** ran the real playtest — sent the itch.io
+link to two classmates, collected their feedback, and folded their numbers
+into §5 myself; that step wasn't something an AI session could do in my
+place.
