@@ -42,30 +42,15 @@ const C = {
 
 // ---------------------------------------------------------------- level (parsed from level.js)
 // x: column, r: row from the bottom (0 floor tiles, 1..4 open space, 5 ceiling tiles)
-const MAP = window.LEVEL_MAP;
-if (!MAP || MAP.length !== 6 || MAP.some(row => row.length !== MAP[0].length)) throw new Error('level.js: LEVEL_MAP needs 6 rows of equal length');
-const COLS = MAP[0].length;
-const WALLS = [], SPIKES = [], COINS = [], ENEMY_START = [];
-let STAR = null, START = [0, 1], GOAL = COLS - 1;
-MAP.forEach((row, i) => {
-  const r = 5 - i;
-  [...row].forEach((ch, x) => {
-    if (ch === 'B') WALLS.push([x, r]);
-    else if (ch === '^' || ch === 'v') SPIKES.push([x, r]);
-    else if (ch === 'o') COINS.push([x, r]);
-    else if (ch === '*') STAR = [x, r];
-    else if (ch === '<' || ch === '>') ENEMY_START.push([x, r, ch === '<' ? -1 : 1]);
-    else if (ch === 'S') START = [x, r];
-    else if (ch === 'F') GOAL = x;
-  });
-});
-const SECTION_W = Math.ceil(COLS / 3);
+// Multi-level: window.LEVELS is an array of { id, name, map }. Everything below
+// is re-derived whenever the current level changes (see loadLevel/switchLevel).
+const LEVELS = window.LEVELS || [{ id: 'level', name: 'Level', map: window.LEVEL_MAP }];
+let levelIndex = 0;
+let MAP, COLS, WALLS, SPIKES, COINS, ENEMY_START, STAR, START, GOAL, SECTION_W, wallSet, spikeSet, PATROLS, best;
 const K = (x, r) => x + ',' + r;
-const wallSet = new Set(WALLS.map(([x, r]) => K(x, r)));
-const spikeSet = new Set(SPIKES.map(([x, r]) => K(x, r)));
-const solid = (x, r) => r <= 0 || r >= 5 || x < 0 || x >= COLS || wallSet.has(K(x, r));
-const eBlocked = (x, r) => x < 0 || x >= GOAL || wallSet.has(K(x, r)) || spikeSet.has(K(x, r));
-
+function bestKey() { return 'flip.best.' + LEVELS[levelIndex].id; }
+function solid(x, r) { return r <= 0 || r >= 5 || x < 0 || x >= COLS || wallSet.has(K(x, r)); }
+function eBlocked(x, r) { return x < 0 || x >= GOAL || wallSet.has(K(x, r)) || spikeSet.has(K(x, r)); }
 function eStep(e) {
   let d = e.d, nx = e.x + d;
   if (eBlocked(nx, e.r)) { d = -d; nx = e.x + d; if (eBlocked(nx, e.r)) nx = e.x; }
@@ -87,13 +72,45 @@ function doAction(p, a) {
   if (a === 'flip') { const f = fallFrom(x, r, -g); return { x, r: f.r, g: -g, kind: 'flip', dead: f.dead }; }
   return { x, r, g, kind: 'wait' };
 }
-const PATROLS = ENEMY_START.map(([x, r, d]) => {
-  let e = { x, r, d }, mn = x, mx = x;
-  for (let i = 0; i < 200; i++) { e = eStep(e); mn = Math.min(mn, e.x); mx = Math.max(mx, e.x); }
-  return { r, mn, mx };
-});
 const rowTop = r => (5 - r) * TS;
 const feetY = (r, g) => g < 0 ? rowTop(r) + TS : rowTop(r);
+function hasNextLevel() { return levelIndex < LEVELS.length - 1; }
+// (re)derives every level-shaped constant above from LEVELS[idx]. Does NOT touch
+// the cached art layers (callers that change level after boot must rebuild those
+// themselves with buildLayers() once resize()'s DPR/LD is known — see switchLevel).
+function loadLevel(idx) {
+  levelIndex = Math.max(0, Math.min(LEVELS.length - 1, idx));
+  MAP = LEVELS[levelIndex].map;
+  if (!MAP || MAP.length !== 6 || MAP.some(row => row.length !== MAP[0].length)) throw new Error('level.js: level ' + levelIndex + ' needs 6 rows of equal length');
+  COLS = MAP[0].length;
+  WALLS = []; SPIKES = []; COINS = []; ENEMY_START = [];
+  STAR = null; START = [0, 1]; GOAL = COLS - 1;
+  MAP.forEach((row, i) => {
+    const r = 5 - i;
+    [...row].forEach((ch, x) => {
+      if (ch === 'B') WALLS.push([x, r]);
+      else if (ch === '^' || ch === 'v') SPIKES.push([x, r]);
+      else if (ch === 'o') COINS.push([x, r]);
+      else if (ch === '*') STAR = [x, r];
+      else if (ch === '<' || ch === '>') ENEMY_START.push([x, r, ch === '<' ? -1 : 1]);
+      else if (ch === 'S') START = [x, r];
+      else if (ch === 'F') GOAL = x;
+    });
+  });
+  SECTION_W = Math.ceil(COLS / 3);
+  wallSet = new Set(WALLS.map(([x, r]) => K(x, r)));
+  spikeSet = new Set(SPIKES.map(([x, r]) => K(x, r)));
+  PATROLS = ENEMY_START.map(([x, r, d]) => {
+    let e = { x, r, d }, mn = x, mx = x;
+    for (let i = 0; i < 200; i++) { e = eStep(e); mn = Math.min(mn, e.x); mx = Math.max(mx, e.x); }
+    return { r, mn, mx };
+  });
+  best = load(bestKey(), { grade: null });
+}
+// used after boot, once resize() has already picked DPS/LD: rebuilds the cached
+// brick/patrol art for the new level's length at the right pixel density.
+function switchLevel(idx) { loadLevel(idx); buildLayers(); }
+loadLevel(0);
 
 // ---------------------------------------------------------------- utils
 function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
@@ -106,7 +123,6 @@ const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-mo
 function store(key, val) { try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) { } }
 function load(key, def) { try { const v = localStorage.getItem(key); return v ? Object.assign({}, def, JSON.parse(v)) : def; } catch (e) { return def; } }
 const settings = load('flip.settings', { volume: 0.8, offset: 0, shake: !reduceMotion });
-let best = load('flip.best', { grade: null });
 
 // ---------------------------------------------------------------- canvas
 const canvas = document.getElementById('game');
@@ -606,7 +622,7 @@ function win(b) {
   for (let i = 0; i < 4; i++) setTimeout(() => G && burst(GOAL * TS + 20, 100 + Math.random() * 200, [C.mint, C.coin, C.enemy, C.cyan][i], 18), i * 160);
   const r = results();
   const order = { S: 4, A: 3, B: 2, C: 1 };
-  if (!best.grade || order[r.grade] > order[best.grade] || (r.grade === best.grade && r.secs < best.secs)) { G.newBest = !!best.grade; best = { grade: r.grade, secs: r.secs }; store('flip.best', best); }
+  if (!best.grade || order[r.grade] > order[best.grade] || (r.grade === best.grade && r.secs < best.secs)) { G.newBest = !!best.grade; best = { grade: r.grade, secs: r.secs }; store(bestKey(), best); }
   setTimeout(() => { if (G && G.won && mode === 'playing') { mode = 'results'; overlayT = performance.now(); } }, 1600);
 }
 // sync bar empty: the music "tape-stops" for a moment and the level restarts
@@ -682,6 +698,10 @@ function toTitle() {
     if (ac.state !== 'running') ac.resume().then(go); else go();
   }
 }
+// after a clear: move on to the next level if there is one, otherwise play the
+// current (last) level again. Called from the results screen's primary button.
+function nextLevel() { switchLevel(levelIndex + 1); startGame(); }
+function advanceOrReplay() { if (hasNextLevel()) nextLevel(); else startGame(); }
 const TOUCH_BTNS = [{ a: 'left', x: 14, y: 470, w: 66, h: 60 }, { a: 'right', x: 88, y: 470, w: 66, h: 60 }, { a: 'up', x: 806, y: 470, w: 66, h: 60 }, { a: 'down', x: 880, y: 470, w: 66, h: 60 }];
 const PAUSE_ITEMS = [
   { label: () => 'Resume', fn: () => resumeGame() },
@@ -707,6 +727,8 @@ function input(a, ts, code) {
   if (mode === 'title') {
     if (a === 'enter' || a === 'flip' || a === 'up') startGame();
     else if (a === 'calib') openCalib();
+    else if (a === 'left') switchLevel((levelIndex - 1 + LEVELS.length) % LEVELS.length);
+    else if (a === 'right') switchLevel((levelIndex + 1) % LEVELS.length);
     return;
   }
   if (mode === 'playing') {
@@ -726,9 +748,16 @@ function input(a, ts, code) {
     if ((a === 'enter' || code === 'Space') && it.fn) it.fn();
     return;
   }
-  if (mode === 'out' || mode === 'results') {
+  if (mode === 'out') {
     if (performance.now() - overlayT < 450) return;
     if (a === 'enter' || a === 'restart' || code === 'Space') startGame();
+    else if (a === 'pause' || a === 'back') toTitle();
+    return;
+  }
+  if (mode === 'results') {
+    if (performance.now() - overlayT < 450) return;
+    if (a === 'restart') startGame(); // R always replays the level you just cleared
+    else if (a === 'enter' || code === 'Space') advanceOrReplay();
     else if (a === 'pause' || a === 'back') toTitle();
     return;
   }
@@ -1072,7 +1101,18 @@ function drawTitle(g, now, pulse, R) {
   const X = 540;
   const shade = g.createLinearGradient(500, 0, 620, 0); shade.addColorStop(0, 'rgba(10,8,26,0)'); shade.addColorStop(1, 'rgba(10,8,26,.42)');
   g.fillStyle = shade; g.fillRect(500, 0, W - 500, H);
-  text(g, 'LEVEL 0 · TUTORIAL', X, 66, 14, C.lav, 'left', 700, false);
+  const lvLabel = `LEVEL ${levelIndex + 1} OF ${LEVELS.length} · ${LEVELS[levelIndex].name.toUpperCase()}`;
+  text(g, lvLabel, X, 66, 14, C.lav, 'left', 700, false);
+  if (LEVELS.length > 1) {
+    g.font = `700 14px ${FONT}`;
+    const lw = g.measureText(lvLabel).width;
+    const mkArrow = (bx, dir) => {
+      roughRect(g, bx, 54, 22, 22, R, .6, 99); g.fillStyle = 'rgba(236,230,255,.14)'; g.fill(); ink(g, 2, 'rgba(236,230,255,.5)');
+      g.save(); g.translate(bx + 11, 65); g.scale(dir, 1); g.beginPath(); g.moveTo(-2, -5); g.lineTo(4, 0); g.lineTo(-2, 5); g.lineWidth = 2.4; g.strokeStyle = C.lav; g.lineCap = 'round'; g.lineJoin = 'round'; g.stroke(); g.restore();
+      ui.push({ x: bx, y: 54, w: 22, h: 22, fn: () => switchLevel(((levelIndex + (dir < 0 ? -1 : 1)) % LEVELS.length + LEVELS.length) % LEVELS.length) });
+    };
+    mkArrow(X + lw + 10, -1); mkArrow(X + lw + 36, 1);
+  }
   outlinedText(g, 'Flip', X, 112, 58, '#fff', 'left', 700, FONT_T);
   text(g, 'Act on every beat, even to wait.', X, 160, 16, C.lav, 'left', 500, false);
   text(g, `Miss ${SYNC_MAX} in a row and the level restarts.`, X, 182, 16, C.lav, 'left', 500, false);
@@ -1122,7 +1162,8 @@ function drawResults(g, R) {
   g.fillStyle = `rgba(8,6,22,${.6 * k})`; g.fillRect(0, 0, W, H);
   const r = results();
   panel(g, 230, 66, 500, 418, R);
-  outlinedText(g, 'LEVEL CLEAR', 480, 110, 38, C.mint);
+  outlinedText(g, hasNextLevel() ? 'LEVEL CLEAR' : 'GAME CLEAR', 480, 110, 38, C.mint);
+  text(g, hasNextLevel() ? `${LEVELS[levelIndex].name} · ${levelIndex + 1} of ${LEVELS.length}` : `All ${LEVELS.length} levels clear`, 480, 134, 13, C.dim, 'center', 600, false);
   const rows = [['Time', fmt(r.secs)], ['Accuracy', Math.round(r.acc * 100) + '%'], ['Perfect', String(G.perfect), C.cyan], ['Good', String(G.good), C.lav], ['Miss', String(G.miss), C.coral], ['Coins', `${G.coins.size} / ${COINS.length}`], ['Star', G.star ? 'Found' : 'Missed'], ['Restarts', String(G.deaths)]];
   rows.forEach(([a, b, col], i) => {
     const rk = clamp((el - 250 - i * 80) / 180, 0, 1); if (rk <= 0) return;
@@ -1150,7 +1191,7 @@ function drawResults(g, R) {
     const avg = Math.round(G.deltaSum / G.deltaN * 1000);
     if (Math.abs(avg) >= 25) text(g, `You tend to hit ${Math.abs(avg)} ms ${avg > 0 ? 'late' : 'early'}. Try Calibrate on the title.`, 480, 362, 13, C.lav, 'center', 500, false);
   }
-  button(g, 290, 392, 180, 48, 'Play again', true, R, () => startGame(), 'Enter');
+  button(g, 290, 392, 180, 48, hasNextLevel() ? 'Next level' : 'Play again', true, R, () => advanceOrReplay(), 'Enter');
   button(g, 490, 392, 180, 48, 'Title', false, R, () => toTitle(), 'Esc');
 }
 function drawCalib(g, now, R) {
@@ -1343,6 +1384,9 @@ window.__flip = {
     return c.toDataURL('image/png');
   },
   get G() { return G; }, get mode() { return mode; }, beatTime: b => beatTime(b), gnow: () => gnow(),
+  get levelIndex() { return levelIndex; }, get levelId() { return LEVELS[levelIndex].id; },
+  get COUNTIN() { return COUNTIN; }, get T() { return T; },
+  switchLevel: i => switchLevel(i), next: () => nextLevel(),
   inject: (a, b) => { const t = beatTime(b); const tsEq = performance.now() - (ac.currentTime - (t + outLat + settings.offset / 1000)) * 1000; gameAction(a, tsEq); },
   start: () => startGame(),
   audio: () => ({ ac, master, lpf })

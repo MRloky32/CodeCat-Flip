@@ -4,7 +4,7 @@ A 2D rhythm platformer starring CodeCat. You can only move on the beat: step, fl
 
 Up and Down point where CodeCat should be: they flip gravity when CodeCat is on the other surface and wait when it is already there. This came from the digital playtest. Miss 5 beats in a row and the level restarts.
 
-This is the digital version of the paper prototype from Activity 02 (Video Game Design S03, CUCEI). It is one short tutorial level that teaches its mechanic through level design only, with no text on screen while you play.
+Two levels, played back to back: **Tutorial**, the digital version of the paper prototype from Activity 02 (Video Game Design S03, CUCEI), and **Off-Beat**, a longer level added for Activity 05 that reuses the same mechanic with a new twist (two patrols with one safe window, and a wait-under-pressure stretch). Both teach and test through level design only, with no text on screen while you play. See `docs/RA05-design-rationale.md` for what changed between activities and why.
 
 **Play it:** https://mrloky32.github.io/CodeCat-Flip/
 
@@ -35,9 +35,25 @@ If your browser blocks local files, serve the folder instead, for example with `
 
 | What | Where |
 |---|---|
-| The level map | `level.js` (one character per square, legend at the top of the file) |
+| The levels | `level.js` — `window.LEVELS` is a list of `{ id, name, map }`; add an entry to add a level, the game plays them in order |
 | Tempo, timing windows, move and fall speed, camera | the **TUNING** block at the top of `game.js` |
 | Art | `assets/` |
+
+On the title screen, Left/Right (keyboard, gamepad D-pad or the on-screen arrows) picks which level to start from. Clearing a level offers "Next level" automatically.
+
+### Checking a level is solvable before you ship it
+
+`tools/level-solver.py` is a small, dependency-free reimplementation of the
+movement/enemy rules in `game.js` (not a copy-paste, a from-scratch model of
+the same behaviour). It brute-forces whether some sequence of one
+action-per-beat gets CodeCat from `S` to `F` without dying, and flags the
+"adjacent opposite-surface spikes" mistake directly (a floor spike right next
+to a ceiling spike, with no column to flip in between, is physically
+impossible to cross — this bit me once putting together the Off-Beat level).
+
+```
+python3 tools/level-solver.py level.js
+```
 
 ### Level map symbols
 
@@ -56,13 +72,17 @@ Example of a live change: move the star one square to the right by moving `*` in
 
 ```
 index.html     page and styles
-level.js       the level as a text map
+level.js       the levels, each as a text map
 game.js        game logic, rendering and procedural music (Web Audio)
 assets/        CodeCat sprite and title cover
+tools/         level-solver.py, the solvability checker used while designing levels
+docs/          design rationale for each activity, including before/after metrics
 ```
 
 ## Credits
 
 - Game design, level design, character and cover art: Louis Adrian García Núñez
-- Code written with an AI assistant (Claude) from my design decisions, as allowed by the activity. The design rationale lists what I asked for and what I decided.
+- Code written with an AI assistant (Claude) from my design decisions, as allowed by the activity. The design rationale in `docs/` lists what I asked for and what I decided for each activity.
 - Fonts: Pixelify Sans and Tiny5 (Google Fonts)
+
+This project was developed for Jose Luis David Bonilla Carranza's video game design class (Video Game Design S03, CUCEI, Universidad de Guadalajara).
