@@ -10,6 +10,9 @@ const BPM            = 110;    // tempo of the level; every move happens on a be
 const PERFECT_WINDOW = 0.060;  // seconds before/after the beat that count as PERFECT
 const GOOD_WINDOW    = 0.135;  // seconds before/after the beat that still count as a hit
 const SYNC_MAX       = 5;      // misses in a row before the level restarts
+const ASSIST_GOOD    = 0.200;  // Assist mode: wider "good" window (seconds before/after the beat)
+const ASSIST_SYNC    = 8;      // Assist mode: misses in a row before the level restarts
+const SMUG_STREAK    = 8;      // perfect hits in a row before CodeCat gets smug
 const COUNTIN_BEATS  = 4;      // beats of count-in before you can move
 const RESPAWN_BEATS  = 1;      // beats until the level restarts after dying (1 beat = 0.55 s)
 const GRACE_BEATS    = 2;      // free beats after a restart to find the rhythm again
@@ -24,7 +27,8 @@ const CAMERA_SMOOTH  = 5;      // how quickly the camera catches up (higher = sn
 
 const W = 960, H = 540, TS = 64, PF_Y = 84, PF_H = TS * 6;
 const T = 60 / BPM;
-const PERF = PERFECT_WINDOW, GOOD = GOOD_WINDOW;
+const PERF = PERFECT_WINDOW;
+let GOOD = GOOD_WINDOW, SYNC = SYNC_MAX; // the live values; Assist mode widens both (see applyAssist)
 const COUNTIN = COUNTIN_BEATS;
 const INK = '#141634';
 const FONT = '"Tiny5", ui-monospace, Menlo, Consolas, monospace';
@@ -122,7 +126,13 @@ const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-mo
 
 function store(key, val) { try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) { } }
 function load(key, def) { try { const v = localStorage.getItem(key); return v ? Object.assign({}, def, JSON.parse(v)) : def; } catch (e) { return def; } }
-const settings = load('flip.settings', { volume: 0.8, offset: 0, shake: !reduceMotion });
+const settings = load('flip.settings', { volume: 0.8, offset: 0, shake: !reduceMotion, assist: false, seenTips: false });
+// Assist mode: a wider timing window and more misses before a restart, for players
+// new to rhythm games. It only takes effect when a run starts, and assisted runs
+// are marked on the results screen and never overwrite a best score.
+function applyAssist() { GOOD = settings.assist ? ASSIST_GOOD : GOOD_WINDOW; SYNC = settings.assist ? ASSIST_SYNC : SYNC_MAX; }
+function toggleAssist() { settings.assist = !settings.assist; store('flip.settings', settings); if (mode === 'title') applyAssist(); }
+applyAssist();
 
 // ---------------------------------------------------------------- canvas
 const canvas = document.getElementById('game');
@@ -292,6 +302,13 @@ function scanlines(g) {
 
 // ---------------------------------------------------------------- images
 const catImg = new Image(); catImg.src = 'assets/codecat.png';
+// CodeCat's hand-drawn expressions: one atlas, 4 cells per row, each cell sized to
+// sit exactly on the sprite's screen (cells are 2x the sprite's own resolution)
+const facesImg = new Image(); facesImg.src = 'assets/faces.png';
+const FACE_CELL = { w: 284, h: 182 }, FACE_BOX = { x: -70.94, y: -204.11, w: 142.01, h: 91.07 };
+const FACES = ['idle', 'blink', 'good', 'happy', 'miss', 'worried', 'dead', 'dead2', 'win', 'coin', 'star', 'smug', 'curious'];
+function faceCell(type) { const i = Math.max(0, FACES.indexOf(type)); return [(i % 4) * FACE_CELL.w, Math.floor(i / 4) * FACE_CELL.h]; }
+const facesReady = () => facesImg.complete && facesImg.naturalWidth > 0;
 const coverImg = new Image(); coverImg.src = 'assets/cover.jpg';
 let coverCanvas = null;
 function coverFeathered() {
@@ -332,7 +349,7 @@ function ensureAudio() {
 const SYNC_LP = [220, 900, 1900, 4200, 11000, 20000];
 function syncFilter(instant = false) {
   if (!lpf) return;
-  const f = SYNC_LP[clamp(G && mode !== 'title' ? G.bar : 5, 0, 5)], t = ac.currentTime, p = lpf.frequency;
+  const f = SYNC_LP[clamp(G && mode !== 'title' ? Math.round(G.bar * 5 / SYNC) : 5, 0, 5)], t = ac.currentTime, p = lpf.frequency;
   p.cancelScheduledValues(t);
   if (instant) p.setValueAtTime(f, t); else { p.setValueAtTime(p.value, t); p.setTargetAtTime(f, t, .12); }
 }
@@ -494,11 +511,12 @@ function newGame() {
     resolved: new Set(), pending: new Map(), free: new Set(), pips: new Map(),
     player: { x: START[0], r: START[1], g: -1, facing: 1, dead: false, anim: null, spawnT: -9, deadT: -9 },
     enemies: freshEnemies(),
-    bar: SYNC_MAX, section: 0, boil: 0, won: false, winT: 0, respawnBeat: -1, runStart: COUNTIN,
+    bar: SYNC, section: 0, boil: 0, won: false, winT: 0, respawnBeat: -1, runStart: COUNTIN,
     coins: new Set(), star: false, deaths: 0, perfect: 0, good: 0, miss: 0, endBeat: 0,
     face: 'idle', faceT: -9, judge: null, marks: [], parts: [], cpT: -9, flash: 0,
     deltaSum: 0, deltaN: 0, barAnim: null, flipFlash: null, dust: [], killer: null,
-    secPrev: 0, newBest: false, stamped: false, ripple: -9
+    secPrev: 0, newBest: false, stamped: false, ripple: -9,
+    combo: 0, maxCombo: 0, streak: 0, assist: settings.assist, outT: -9, tipT: -9, firstRun: !settings.seenTips, lost: null
   };
 }
 const beatTime = b => G.songStart + b * T;
@@ -512,8 +530,10 @@ function startGame() {
     measureLatency();
     if (music) music.stop(.15);
     lpf.frequency.cancelScheduledValues(ac.currentTime); lpf.frequency.setValueAtTime(20000, ac.currentTime);
+    applyAssist();
     G = newGame();
     G.songStart = ac.currentTime + .3;
+    if (!settings.seenTips) { settings.seenTips = true; store('flip.settings', settings); }
     setPips(0, COUNTIN);
     music = new Music(); music.start(G.songStart);
     camX = 0; mode = 'playing'; overlayT = 0; syncFilter(true); crt();
@@ -550,7 +570,8 @@ function mark(kind, side = 0) {
   G.marks.push({ kind, side, x: P.x * TS + 32, y: P.g < 0 ? rowTop(P.r) - 22 : rowTop(P.r) + TS + 22, dir: P.g < 0 ? -1 : 1, t0: gnow() });
 }
 function registerMiss(kind = 'miss') {
-  G.miss++; G.bar--; setFace('miss'); mark(kind);
+  G.miss++; G.bar--; G.combo = 0; G.streak = 0; setFace('miss', .45); mark(kind);
+  G.lost = { idx: G.bar, t: gnow() };
   G.barAnim = { kind: 'loss', idx: G.bar, t: gnow() };
   G.judge = { j: 'miss', t: gnow() }; glitch = Math.max(glitch, .3); if (settings.shake) shake = Math.max(shake, 3);
   sfx.miss(ac.currentTime);
@@ -559,10 +580,11 @@ function registerMiss(kind = 'miss') {
 function registerHit(delta) {
   const j = Math.abs(delta) <= PERF ? 'perfect' : 'good';
   G[j]++; G.deltaSum += delta; G.deltaN++;
-  if (G.bar < SYNC_MAX) { G.barAnim = { kind: 'gain', idx: G.bar, t: gnow() }; G.bar++; syncFilter(); }
+  if (G.bar < SYNC) { G.barAnim = { kind: 'gain', idx: G.bar, t: gnow() }; G.bar++; syncFilter(); }
   G.judge = { j, t: gnow() };
-  if (j === 'perfect') { mark('perfect'); setFace('happy'); G.flash = 1; }
-  else mark('good', delta < 0 ? -1 : 1);
+  G.combo++; G.maxCombo = Math.max(G.maxCombo, G.combo);
+  if (j === 'perfect') { G.streak++; mark('perfect'); setFace(G.streak >= SMUG_STREAK ? 'smug' : 'happy'); G.flash = 1; }
+  else { G.streak = 0; mark('good', delta < 0 ? -1 : 1); setFace('good', .3); }
 }
 function resolve(b, a, delta, spoiled, judged = false) {
   G.resolved.add(b);
@@ -588,8 +610,8 @@ function resolve(b, a, delta, spoiled, judged = false) {
     if ((P.x === e.x && P.r === e.r) || (P.x === e.px && P.r === e.pr && p0.x === e.x && p0.r === e.r)) { G.killer = { e, t: gnow() }; return die(b); }
   }
   const ck = K(P.x, P.r);
-  COINS.forEach(([cx, cr], i) => { if (!G.coins.has(i) && K(cx, cr) === ck) { G.coins.add(i); sfx.coin(ac.currentTime + .02); burst(cx * TS + 32, rowTop(cr) + 32, C.coin, 12); } });
-  if (STAR && !G.star && K(STAR[0], STAR[1]) === ck) { G.star = true; sfx.star(ac.currentTime + .02); burst(STAR[0] * TS + 32, rowTop(STAR[1]) + 32, C.coin, 26); }
+  COINS.forEach(([cx, cr], i) => { if (!G.coins.has(i) && K(cx, cr) === ck) { G.coins.add(i); setFace('coin', .4); sfx.coin(ac.currentTime + .02); burst(cx * TS + 32, rowTop(cr) + 32, C.coin, 12); } });
+  if (STAR && !G.star && K(STAR[0], STAR[1]) === ck) { G.star = true; setFace('star', .8); sfx.star(ac.currentTime + .02); burst(STAR[0] * TS + 32, rowTop(STAR[1]) + 32, C.coin, 26); }
   // music and sky change as you enter each section of the level
   const sec = Math.min(2, Math.floor(P.x / SECTION_W));
   if (sec > G.section) { G.secPrev = G.section; G.section = sec; G.cpT = gnow(); sfx.section(ac.currentTime + .05); music.setSection(sec); }
@@ -610,9 +632,10 @@ function restartRun(b) {
   Object.assign(P, { x: START[0], r: START[1], g: -1, facing: 1, dead: false, anim: null, spawnT: beatTime(b) });
   G.enemies = freshEnemies();
   G.coins = new Set(); G.star = false;
-  G.bar = SYNC_MAX; G.barAnim = null; syncFilter();
+  G.bar = SYNC; G.barAnim = null; syncFilter();
   if (G.section !== 0) { G.secPrev = G.section; G.section = 0; G.cpT = gnow(); music.setSection(0); }
-  G.face = 'idle'; G.faceT = 0;
+  G.face = 'idle'; G.faceT = 0; G.combo = 0; G.streak = 0;
+  if (G.deaths >= 3 && !settings.assist && G.tipT < 0) G.tipT = gnow();
   G.runStart = b + GRACE_BEATS;
   setPips(b, GRACE_BEATS);
 }
@@ -622,11 +645,12 @@ function win(b) {
   for (let i = 0; i < 4; i++) setTimeout(() => G && burst(GOAL * TS + 20, 100 + Math.random() * 200, [C.mint, C.coin, C.enemy, C.cyan][i], 18), i * 160);
   const r = results();
   const order = { S: 4, A: 3, B: 2, C: 1 };
-  if (!best.grade || order[r.grade] > order[best.grade] || (r.grade === best.grade && r.secs < best.secs)) { G.newBest = !!best.grade; best = { grade: r.grade, secs: r.secs }; store(bestKey(), best); }
+  if (!G.assist && (!best.grade || order[r.grade] > order[best.grade] || (r.grade === best.grade && r.secs < best.secs))) { G.newBest = !!best.grade; best = { grade: r.grade, secs: r.secs }; store(bestKey(), best); }
   setTimeout(() => { if (G && G.won && mode === 'playing') { mode = 'results'; overlayT = performance.now(); } }, 1600);
 }
 // sync bar empty: the music "tape-stops" for a moment and the level restarts
 function outOfSync() {
+  G.outT = gnow();
   glitch = 1; if (settings.shake) shake = 10;
   sfx.out(ac.currentTime);
   lpf.frequency.cancelScheduledValues(ac.currentTime); lpf.frequency.setValueAtTime(lpf.frequency.value, ac.currentTime); lpf.frequency.exponentialRampToValueAtTime(160, ac.currentTime + .3);
@@ -708,6 +732,7 @@ const PAUSE_ITEMS = [
   { label: () => 'Restart level', fn: () => { ac.resume().then(startGame); } },
   { label: () => `Volume   ${Math.round(settings.volume * 100)}%`, adj: d => { settings.volume = clamp(Math.round((settings.volume + d * .1) * 10) / 10, 0, 1); master.gain.value = settings.volume; store('flip.settings', settings); } },
   { label: () => `Timing offset   ${settings.offset > 0 ? '+' : ''}${settings.offset} ms`, adj: d => { settings.offset = clamp(settings.offset + d * 5, -250, 250); store('flip.settings', settings); } },
+  { label: () => `Assist mode   ${settings.assist ? 'On' : 'Off'}`, fn: () => toggleAssist(), adj: () => toggleAssist() },
   { label: () => `Screen shake   ${settings.shake ? 'On' : 'Off'}`, fn: () => { settings.shake = !settings.shake; store('flip.settings', settings); }, adj: () => { settings.shake = !settings.shake; store('flip.settings', settings); } },
   { label: () => 'Quit to title', fn: () => toTitle() }
 ];
@@ -715,7 +740,7 @@ const PAUSE_ITEMS = [
 const KEYMAP = {
   ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
   ArrowUp: 'up', KeyW: 'up', Space: 'flip', ArrowDown: 'down', KeyS: 'down',
-  Escape: 'pause', KeyP: 'pause', Enter: 'enter', NumpadEnter: 'enter', KeyR: 'restart', KeyC: 'calib', Backspace: 'back'
+  Escape: 'pause', KeyP: 'pause', Enter: 'enter', NumpadEnter: 'enter', KeyR: 'restart', KeyC: 'calib', KeyT: 'assist', Backspace: 'back'
 };
 function onKey(code, ts, rawKey) {
   const a = KEYMAP[code];
@@ -727,6 +752,7 @@ function input(a, ts, code) {
   if (mode === 'title') {
     if (a === 'enter' || a === 'flip' || a === 'up') startGame();
     else if (a === 'calib') openCalib();
+    else if (a === 'assist') toggleAssist();
     else if (a === 'left') switchLevel((levelIndex - 1 + LEVELS.length) % LEVELS.length);
     else if (a === 'right') switchLevel((levelIndex + 1) % LEVELS.length);
     return;
@@ -905,6 +931,14 @@ function drawGoal(g, now, pulse, R) {
 function drawFace(g, type, R, now, flash) {
   const cx = SCREEN.cx, cy = SCREEN.cy;
   if (flash > 0) { g.fillStyle = `rgba(127,231,255,${flash * .35})`; g.fillRect(cx - 74, cy - 56, 148, 112); }
+  if (facesReady()) {
+    let f = type;
+    if (f === 'idle' && (now % 3.3) < .12) f = 'blink';
+    if (f === 'dead' && Math.floor(now / .12) % 2) f = 'dead2'; // the spirals spin
+    const [sx, sy] = faceCell(f);
+    g.drawImage(facesImg, sx, sy, FACE_CELL.w, FACE_CELL.h, FACE_BOX.x, FACE_BOX.y, FACE_BOX.w, FACE_BOX.h);
+    return;
+  }
   g.strokeStyle = '#fff'; g.fillStyle = '#fff'; g.lineCap = 'round'; g.lineJoin = 'round';
   const L = (pts, w = 12) => { rough(g, pts, R, 1.6, 99, false); g.lineWidth = w; g.strokeStyle = '#fff'; g.stroke(); };
   const sq = (x, y, w, h) => { roughRect(g, x, y, w, h, R, 1.8, 99); g.fill(); };
@@ -954,7 +988,10 @@ function drawCat(g, now, pulse, R) {
   const surfY = pp.gs > 0 ? 320 : 64, onSurf = Math.abs(pp.fy - surfY) < 2;
   if (onSurf || pp.air) { g.save(); g.globalAlpha = .35 * alpha * (onSurf ? 1 : .4); g.fillStyle = INK; g.beginPath(); g.ellipse(pp.x, P.g < 0 ? 321 : 63, 24, 5, 0, 0, 7); g.fill(); g.restore(); }
   let face = G.face;
-  if (G.faceT < now && face !== 'dead' && face !== 'win') face = G.bar <= 2 ? 'worried' : 'idle';
+  if (G.faceT < now && face !== 'dead' && face !== 'win') {
+    const bNow = Math.floor((now - G.songStart) / T);
+    face = G.bar <= 2 ? 'worried' : G.streak >= SMUG_STREAK ? 'smug' : isFree(bNow) ? 'curious' : 'idle';
+  }
   const sq = settings.shake ? pulse : pulse * .5;
   // afterimages while flipping
   if (pp.air && P.anim && P.anim.kind === 'flip') {
@@ -973,6 +1010,12 @@ function drawCRT(g, cx, cy, w, h, face, R, pulse) {
   roughRect(g, -w / 2, -h / 2, w, h, R, 1, 99);
   g.save(); g.clip(); g.fillStyle = C.wallA; g.fillRect(-w / 2, -h / 2, w / 2, h); g.fillStyle = C.wallB; g.fillRect(0, -h / 2, w / 2, h); g.restore(); ink(g, 3.5);
   roughRect(g, -w / 2 + 5, -h / 2 + 5, w - 10, h - 10, R, .8, 99); g.fillStyle = '#0a1130'; g.fill();
+  if (w >= 40 && facesReady()) {
+    const f = face === 'x' ? 'dead' : face === 'happy' ? 'happy' : face === 'miss' ? 'miss' : 'idle';
+    const [sx, sy] = faceCell(f), fw = w - 12, fh = fw * FACE_CELL.h / FACE_CELL.w;
+    g.drawImage(facesImg, sx, sy, FACE_CELL.w, FACE_CELL.h, -fw / 2, -fh / 2 + 1, fw, fh);
+    g.restore(); return;
+  }
   g.fillStyle = '#fff'; g.strokeStyle = '#fff'; g.lineWidth = 2.5; g.lineCap = 'round';
   const ex = w * .18, ey = -3;
   if (face === 'x') { for (const sx of [-ex, ex]) { g.beginPath(); g.moveTo(sx - 4, ey - 4); g.lineTo(sx + 4, ey + 4); g.moveTo(sx + 4, ey - 4); g.lineTo(sx - 4, ey + 4); g.stroke(); } }
@@ -986,7 +1029,7 @@ function drawHUD(g, now, pulse, R) {
   // sync bar
   const lit = G.bar, low = lit <= 2;
   const BA = G.barAnim, bk = BA ? (now - BA.t) / .35 : 9;
-  for (let i = 0; i < SYNC_MAX; i++) {
+  for (let i = 0; i < SYNC; i++) {
     const h0 = 14 + i * 6;
     let h = h0 * (i < lit ? 1 + pulse * .12 : 1);
     if (BA && BA.kind === 'gain' && BA.idx === i && bk < 1) h *= 1 + .45 * (1 - easeOut(bk));
@@ -1000,6 +1043,14 @@ function drawHUD(g, now, pulse, R) {
     const i = BA.idx, h0 = 14 + i * 6, x = 24 + i * 22;
     g.save(); g.globalAlpha = 1 - bk; g.translate(x + 7, 64 - h0 / 2 + easeIn(bk) * 34); g.rotate(bk * .9);
     roughRect(g, -7, -h0 / 2, 15, h0, R, .8, 99); g.fillStyle = C.coral; g.fill(); ink(g, 3); g.restore();
+  }
+  // what the bar is: misses in a row, not a timer (playtesters read it as a life bar draining)
+  text(g, settings.assist ? 'SYNC · ASSIST' : 'SYNC', 24, 77, 11, low ? C.coral : C.dim, 'left', 700, false);
+  if (G.lost && now - G.lost.t < .8) {
+    const k = (now - G.lost.t) / .8, i = G.lost.idx;
+    g.save(); g.globalAlpha = 1 - easeIn(k);
+    text(g, 'MISS', 24 + i * 22 + 7, 64 - (14 + i * 6) - 10 - easeOut(k) * 14, 12, C.coral, 'center', 700, false);
+    g.restore();
   }
   // progress line
   const x0 = 330, x1 = 630, y = 46;
@@ -1048,6 +1099,10 @@ function drawHUD(g, now, pulse, R) {
     g.save(); g.globalAlpha = 1 - k; g.beginPath(); g.arc(bx, by, 26 + k * 22, 0, 7); g.lineWidth = 4; g.strokeStyle = col; g.stroke(); g.restore();
   }
   drawCRT(g, bx, by, 46, 36, cf, R, pulse);
+  if (G.combo >= 4 && !G.player.dead) {
+    const hot = G.streak >= SMUG_STREAK;
+    text(g, `${G.combo} COMBO`, bx, by - 42 - pulse * 2, 15, hot ? C.coin : C.mint, 'center', 700, false);
+  }
 
   // touch buttons
   touchUI = [];
@@ -1115,7 +1170,7 @@ function drawTitle(g, now, pulse, R) {
   }
   outlinedText(g, 'Flip', X, 112, 58, '#fff', 'left', 700, FONT_T);
   text(g, 'Act on every beat, even to wait.', X, 160, 16, C.lav, 'left', 500, false);
-  text(g, `Miss ${SYNC_MAX} in a row and the level restarts.`, X, 182, 16, C.lav, 'left', 500, false);
+  text(g, `Miss ${SYNC} in a row and the level restarts.`, X, 182, 16, C.lav, 'left', 500, false);
   const rows = [[['←', '→'], ['A', 'D'], 'Move'], [['↑', 'W'], [], 'To ceiling / wait'], [['↓', 'S'], [], 'To floor / wait'], [['Esc'], [], 'Pause']];
   let y = 214;
   for (const [a, b, lbl] of rows) {
@@ -1129,22 +1184,28 @@ function drawTitle(g, now, pulse, R) {
   g.fillStyle = gl; g.fillRect(0, 0, W, H);
   button(g, X, 384, 220, 50, touchMode ? 'Tap to start' : 'Start  (Enter)', true, R, () => startGame());
   button(g, X + 232, 384, 150, 50, 'Calibrate', false, R, () => openCalib(), 'C');
-  if (best.grade) text(g, `Best: ${best.grade}  ·  ${fmt(best.secs)}`, X, 466, 14, C.dim, 'left', 600, false);
+  const al = settings.assist ? 'Assist: On' : 'Assist: Off';
+  roughRect(g, X, 448, 112, 28, R, .6, 99); g.fillStyle = settings.assist ? C.coin : 'rgba(236,230,255,.12)'; g.fill(); ink(g, 2, settings.assist ? INK : 'rgba(236,230,255,.5)');
+  text(g, al, X + 56, 463, 13, settings.assist ? INK : C.lav, 'center', 700, false);
+  text(g, 'T', X + 124, 463, 12, C.dim, 'left', 700, false);
+  ui.push({ x: X, y: 448, w: 112, h: 28, fn: () => toggleAssist() });
+  if (best.grade) text(g, `Best: ${best.grade}  ·  ${fmt(best.secs)}`, X + 150, 463, 14, C.dim, 'left', 600, false);
   text(g, 'Gamepad: D-pad to move and flip · A flip · B wait', X, 492, 13, C.dim, 'left', 500, false);
 }
 function fmt(s) { s = Math.round(s || 0); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
 function drawPause(g, R) {
   g.fillStyle = 'rgba(8,6,22,.62)'; g.fillRect(0, 0, W, H);
-  panel(g, 300, 96, 360, 350, R);
-  outlinedText(g, 'Paused', 480, 140, 34, '#fff');
+  panel(g, 290, 66, 380, 404, R);
+  outlinedText(g, 'Paused', 480, 108, 34, '#fff');
   PAUSE_ITEMS.forEach((it, i) => {
-    const y = 176 + i * 42, sel = i === pauseSel;
+    const y = 140 + i * 44, sel = i === pauseSel;
     roughRect(g, 330, y, 300, 34, R, .8, 99); g.fillStyle = sel ? C.btn : C.panel2; g.fill(); ink(g, 3);
     text(g, it.label(), 348, y + 18, 16, sel ? INK : C.lav, 'left', 700, !sel);
     if (it.adj && sel) { g.fillStyle = INK; g.beginPath(); g.moveTo(594, y + 12); g.lineTo(588, y + 17); g.lineTo(594, y + 22); g.moveTo(604, y + 12); g.lineTo(610, y + 17); g.lineTo(604, y + 22); g.fill(); }
     ui.push({ x: 330, y, w: 300, h: 34, fn: (e) => { pauseSel = i; if (it.adj && !it.fn) { const [lx] = toLogical(e); it.adj(lx < 480 ? -1 : 1); } else if (it.fn) it.fn(); } });
   });
-  text(g, 'Up/Down choose · Left/Right adjust · Enter select · R restart · Esc resume', 480, 470, 13, C.dim, 'center', 500, false);
+  if (G && G.assist !== settings.assist) text(g, 'Assist changes apply when you restart (R)', 480, 452, 13, C.coin, 'center', 700, false);
+  text(g, 'Up/Down choose · Left/Right adjust · Enter select · R restart · Esc resume', 480, 494, 13, C.dim, 'center', 500, false);
 }
 function drawOut(g, R) {
   const k = clamp((performance.now() - overlayT) / 500, 0, 1);
@@ -1164,10 +1225,10 @@ function drawResults(g, R) {
   panel(g, 230, 66, 500, 418, R);
   outlinedText(g, hasNextLevel() ? 'LEVEL CLEAR' : 'GAME CLEAR', 480, 110, 38, C.mint);
   text(g, hasNextLevel() ? `${LEVELS[levelIndex].name} · ${levelIndex + 1} of ${LEVELS.length}` : `All ${LEVELS.length} levels clear`, 480, 134, 13, C.dim, 'center', 600, false);
-  const rows = [['Time', fmt(r.secs)], ['Accuracy', Math.round(r.acc * 100) + '%'], ['Perfect', String(G.perfect), C.cyan], ['Good', String(G.good), C.lav], ['Miss', String(G.miss), C.coral], ['Coins', `${G.coins.size} / ${COINS.length}`], ['Star', G.star ? 'Found' : 'Missed'], ['Restarts', String(G.deaths)]];
+  const rows = [['Time', fmt(r.secs)], ['Accuracy', Math.round(r.acc * 100) + '%'], ['Perfect', String(G.perfect), C.cyan], ['Good', String(G.good), C.lav], ['Miss', String(G.miss), C.coral], ['Coins', `${G.coins.size} / ${COINS.length}`], ['Star', G.star ? 'Found' : 'Missed'], ['Best combo', String(G.maxCombo), C.mint], ['Restarts', String(G.deaths)]];
   rows.forEach(([a, b, col], i) => {
     const rk = clamp((el - 250 - i * 80) / 180, 0, 1); if (rk <= 0) return;
-    const y = 150 + i * 26, dx = (1 - easeOut(rk)) * 18;
+    const y = 150 + i * 24, dx = (1 - easeOut(rk)) * 18;
     g.save(); g.globalAlpha = rk;
     text(g, a, 430 + dx, y, 15, col || C.dim, 'left', 600, false); text(g, b, 700 + dx, y, 17, '#fff', 'right', 700, false);
     g.restore();
@@ -1182,10 +1243,23 @@ function drawResults(g, R) {
     outlinedText(g, r.grade, 0, 2, 72, '#fff');
     g.restore();
     g.save(); g.globalAlpha = sk; text(g, 'GRADE', 330, 306, 13, C.dim, 'center', 700, false); g.restore();
+    if (G.assist && sk >= 1) {
+      g.save(); g.translate(330, 334); g.rotate(-.06); roughRect(g, -58, -13, 116, 26, R, .8, 99); g.fillStyle = C.coin; g.fill(); ink(g, 3);
+      text(g, 'ASSIST RUN', 0, 1, 13, INK, 'center', 700, false); g.restore();
+    }
     if (G.newBest && sk >= 1) {
       g.save(); g.translate(384, 170); g.rotate(.18); roughRect(g, -44, -13, 88, 26, R, .8, 99); g.fillStyle = C.coin; g.fill(); ink(g, 3);
       text(g, 'NEW BEST', 0, 1, 13, INK, 'center', 700, false); g.restore();
     }
+  }
+  // CodeCat reacts to the grade from beside the panel, bouncing on the beat
+  if (catImg.complete) {
+    const tt = performance.now() / 1000, hop = Math.abs(Math.sin(tt * Math.PI / T)) * 8;
+    const face = st <= 0 ? 'curious' : { S: 'win', A: 'happy', B: 'coin', C: 'blink' }[r.grade];
+    g.save(); g.globalAlpha = k; g.fillStyle = 'rgba(6,4,20,.45)'; g.beginPath(); g.ellipse(848, 474, 46, 8, 0, 0, 7); g.fill();
+    g.translate(848, 472 - hop); g.scale(.62, .62);
+    g.drawImage(catImg, -CAT_AX, -300, 224, 300); drawFace(g, face, R, tt, 0);
+    g.restore();
   }
   if (G.deltaN >= 6 && el > 1400) {
     const avg = Math.round(G.deltaSum / G.deltaN * 1000);
@@ -1312,6 +1386,23 @@ function drawGame(g, now, pulse, R) {
         roughCircle(g, x0 + i * sp, 230, r, R, .8, 14); g.fillStyle = on ? (cur ? '#fff' : C.lav) : 'rgba(31,25,72,.85)'; g.fill(); ink(g, 3.5);
       }
     }
+  }
+  // teaching banners: the rule, said once, right when it matters
+  const banner = (l1, l2, col, k) => {
+    g.save(); g.globalAlpha = k;
+    roughRect(g, 220, 286, 520, 62, R, .8, 99); g.fillStyle = 'rgba(19,14,46,.86)'; g.fill(); ink(g, 3, col);
+    text(g, l1, 480, 309, 17, col, 'center', 700, false); text(g, l2, 480, 332, 14, C.lav, 'center', 500, false);
+    g.restore();
+  };
+  if (G.firstRun && bNow < COUNTIN && !G.won) banner('Press on every beat, even to wait.', `Miss ${SYNC} beats in a row and the level restarts.`, C.mint, 1);
+  const ok = now - G.outT;
+  if (ok >= 0 && ok < 2) {
+    const k = ok < 1.6 ? 1 : 1 - (ok - 1.6) / .4;
+    g.save(); g.globalAlpha = k; outlinedText(g, 'OUT OF SYNC', 480, 196, 38, C.coral); g.restore();
+    banner(`${SYNC} misses in a row: back to the start.`, 'Every beat needs a press, even when you just wait.', C.coral, k);
+  } else if (G.tipT >= 0 && now - G.tipT < 4) {
+    const tk = now - G.tipT, k = tk < 3.5 ? 1 : 1 - (tk - 3.5) / .5;
+    banner('Tough one? Try Assist mode.', 'Pause (Esc) › Assist mode: wider timing, more misses allowed.', C.coin, k);
   }
   drawHUD(g, now, pulse, R);
 }
